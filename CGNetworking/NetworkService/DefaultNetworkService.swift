@@ -8,8 +8,8 @@
 import Foundation
 
 public final class DefaultNetworkService {
-    
-    private let config              : NetworkConfigurable
+
+    internal let config              : NetworkConfigurable
     private let sessionManager      : NetworkSessionManager
     private let logger              : NetworkErrorLogger
     

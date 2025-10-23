@@ -16,10 +16,23 @@ public protocol DataTransferService {
     @discardableResult
     func request<E: ResponseRequestable>(with endpoint: E,
                                          completion: @escaping CompletionHandler<Void>) -> NetworkCancellable? where E.Response == Void
-    
+
     @discardableResult
     func multipartRequest<T: Decodable, E: ResponseRequestable>(with endpoint: E,
                                                                 completion: @escaping CompletionHandler<T>) -> NetworkCancellable? where E.Response == T
+
+    /// Connects to a Server-Sent Events (SSE) stream
+    /// - Parameters:
+    ///   - endpoint: The endpoint to connect to
+    ///   - onEvent: Callback for each received event
+    ///   - onStateChange: Callback for connection state changes
+    ///   - onError: Callback for errors
+    /// - Returns: A cancellable object to stop the stream
+    @discardableResult
+    func connectSSE(with endpoint: Requestable,
+                    onEvent: @escaping (SSEEvent) -> Void,
+                    onStateChange: @escaping (SSEConnectionState) -> Void,
+                    onError: @escaping (SSEError) -> Void) -> SSECancellable
 }
 
 public protocol DataTransferErrorResolver {
@@ -39,13 +52,26 @@ public protocol DataTransferErrorLogger {
 public final class DefaultDataTransferService {
 
     private let networkService: NetworkService
+    private let sseService: SSEService
     private let errorResolver: DataTransferErrorResolver
     private let errorLogger: DataTransferErrorLogger
 
     public init(with networkService: NetworkService,
+                sseService: SSEService? = nil,
                 errorResolver: DataTransferErrorResolver = DefaultDataTransferErrorResolver(),
                 errorLogger: DataTransferErrorLogger = DefaultDataTransferErrorLogger()) {
         self.networkService = networkService
+
+        // Create SSE service with the same config as network service if not provided
+        if let sseService = sseService {
+            self.sseService = sseService
+        } else if let defaultNetworkService = networkService as? DefaultNetworkService {
+            self.sseService = DefaultSSEService(config: defaultNetworkService.config)
+        } else {
+            // Fallback - create with minimal config
+            self.sseService = DefaultSSEService(config: NetworkConfig(baseURL: URL(string: "https://localhost")!))
+        }
+
         self.errorResolver = errorResolver
         self.errorLogger = errorLogger
     }
@@ -94,6 +120,21 @@ extension DefaultDataTransferService: DataTransferService {
                 DispatchQueue.main.async { return completion(.failure(error)) }
             }
         }
+    }
+
+    public func connectSSE(with endpoint: Requestable,
+                          onEvent: @escaping (SSEEvent) -> Void,
+                          onStateChange: @escaping (SSEConnectionState) -> Void,
+                          onError: @escaping (SSEError) -> Void) -> SSECancellable {
+        return sseService.connect(
+            with: endpoint,
+            onEvent: onEvent,
+            onStateChange: onStateChange,
+            onError: { [weak self] error in
+                self?.errorLogger.log(error: error)
+                onError(error)
+            }
+        )
     }
 
     // MARK: - Private
